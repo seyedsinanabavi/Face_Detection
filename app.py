@@ -12,11 +12,10 @@ import io
 
 st.set_page_config(
     page_title="Face Detector",
-    page_icon="👤",
     layout="centered"
 )
 
-st.title("👤 Face Detector")
+st.title(" Face Detector")
 st.write("سیستم تشخیص چهره با استفاده از Python و OpenCV")
 
 st.divider()
