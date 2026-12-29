@@ -1,164 +1,157 @@
+
 import streamlit as st
 import cv2
-import easyocr
 import numpy as np
 from PIL import Image
 import time
 
+# تنظیمات صفحه
 st.set_page_config(
-    page_title="تشخیص پلاک خودرو",
+    page_title="Face Detector",
     page_icon="",
-    layout="wide"
+    layout="centered"
 )
 
-st.title(" سیستم هوشمند پلاک‌خوان خودرو")
-st.write("تصویر خودرو را آپلود کنید تا پلاک آن شناسایی شود.")
+st.title(" Face Detector")
+st.write("سیستم تشخیص چهره با استفاده از هوش مصنوعی")
 
+# بارگذاری مدل تشخیص چهره
 @st.cache_resource
-def load_reader():
-    return easyocr.Reader(['en'], gpu=False)
+def load_model():
+    model_path = (
+        cv2.data.haarcascades
+        + "haarcascade_frontalface_default.xml"
+    )
 
+    model = cv2.CascadeClassifier(model_path)
+
+    if model.empty():
+        raise RuntimeError("مدل تشخیص چهره بارگذاری نشد!")
+
+    return model
+
+
+# تشخیص چهره
+def detect_faces(image):
+    model = load_model()
+
+    # تبدیل تصویر به خاکستری
+    gray = cv2.cvtColor(
+        image,
+        cv2.COLOR_RGB2GRAY
+    )
+
+    # بهبود کیفیت تصویر
+    gray = cv2.equalizeHist(gray)
+
+    # تشخیص چهره‌ها
+    faces = model.detectMultiScale(
+        gray,
+        scaleFactor=1.2,
+        minNeighbors=5,
+        minSize=(40, 40)
+    )
+
+    # رسم کادر دور چهره‌ها
+    result = image.copy()
+
+    for i, (x, y, w, h) in enumerate(faces):
+        cv2.rectangle(
+            result,
+            (x, y),
+            (x + w, y + h),
+            (0, 255, 0),
+            3
+        )
+
+        cv2.putText(
+            result,
+            f"Face {i + 1}",
+            (x, y - 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 255, 0),
+            2
+        )
+
+    return result, len(faces)
+
+
+# دریافت تصویر
 uploaded_file = st.file_uploader(
-    "تصویر خودرو را انتخاب کنید",
+    "تصویر خود را انتخاب کنید",
     type=["jpg", "jpeg", "png"]
 )
 
 if uploaded_file is not None:
 
-    image = Image.open(uploaded_file).convert("RGB")
-    img = np.array(image)
+    try:
+        # خواندن تصویر
+        image = Image.open(uploaded_file).convert("RGB")
+        image = np.array(image)
 
-    st.image(img, caption="تصویر اصلی خودرو", use_container_width=True)
+        # محدود کردن اندازه تصویر
+        height, width = image.shape[:2]
 
-    if st.button("🔍 تشخیص پلاک"):
+        if width > 1200:
+            new_height = int(height * 1200 / width)
+            image = cv2.resize(
+                image,
+                (1200, new_height)
+            )
 
-        with st.spinner("در حال پردازش تصویر..."):
+        st.subheader("تصویر ورودی")
+        st.image(image, use_container_width=True)
 
-            start = time.time()
+        # شروع پردازش
+        if st.button("شروع تشخیص چهره", type="primary"):
 
-            try:
-                reader = load_reader()
+            with st.spinner("در حال تشخیص چهره‌ها..."):
 
-                gray = cv2.cvtColor(
-                    img,
-                    cv2.COLOR_RGB2GRAY
-                )
+                start_time = time.time()
 
-                gray = cv2.bilateralFilter(
-                    gray, 11, 17, 17
-                )
+                result, face_count = detect_faces(image)
 
-                edges = cv2.Canny(
-                    gray, 30, 200
-                )
+                process_time = time.time() - start_time
 
-                contours, _ = cv2.findContours(
-                    edges,
-                    cv2.RETR_TREE,
-                    cv2.CHAIN_APPROX_SIMPLE
-                )
+            st.subheader("نتیجه تشخیص")
 
-                contours = sorted(
-                    contours,
-                    key=cv2.contourArea,
-                    reverse=True
-                )[:30]
+            st.image(
+                result,
+                caption="Face Detection Result",
+                use_container_width=True
+            )
 
-                plate = None
-                plate_box = None
+            st.success("پردازش تصویر انجام شد!")
 
-                for contour in contours:
+            col1, col2 = st.columns(2)
 
-                    perimeter = cv2.arcLength(
-                        contour, True
-                    )
+            col1.metric("تعداد چهره‌ها", face_count)
+            col2.metric(
+                "زمان پردازش",
+                f"{process_time:.2f} ثانیه"
+            )
 
-                    approx = cv2.approxPolyDP(
-                        contour,
-                        0.02 * perimeter,
-                        True
-                    )
+            if face_count == 0:
+                st.warning("هیچ چهره‌ای در تصویر پیدا نشد.")
 
-                    if len(approx) == 4:
+            # دانلود تصویر خروجی
+            output_image = Image.fromarray(result)
 
-                        x, y, w, h = cv2.boundingRect(
-                            approx
-                        )
+            import io
+            buffer = io.BytesIO()
 
-                        ratio = w / float(h)
+            output_image.save(buffer, format="PNG")
 
-                        if 2.0 < ratio < 6.5 and w > 80:
+            st.download_button(
+                label="دانلود تصویر نتیجه",
+                data=buffer.getvalue(),
+                file_name="face_detection_result.png",
+                mime="image/png"
+            )
 
-                            plate = gray[
-                                y:y+h,
-                                x:x+w
-                            ]
+    except Exception as e:
+        st.error(f"خطا در پردازش تصویر: {e}")
 
-                            plate_box = (x, y, w, h)
-                            break
-
-                if plate is not None:
-
-                    st.success("محدوده احتمالی پلاک پیدا شد!")
-
-                    x, y, w, h = plate_box
-
-                    result_img = img.copy()
-
-                    cv2.rectangle(
-                        result_img,
-                        (x, y),
-                        (x+w, y+h),
-                        (0, 255, 0),
-                        3
-                    )
-
-                    st.image(
-                        result_img,
-                        caption="پلاک شناسایی‌شده",
-                        use_container_width=True
-                    )
-
-                    plate = cv2.resize(
-                        plate,
-                        None,
-                        fx=2,
-                        fy=2
-                    )
-
-                    results = reader.readtext(
-                        plate,
-                        allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-                    )
-
-                    detected_text = " ".join(
-                        [text for _, text, confidence in results
-                         if confidence > 0.2]
-                    )
-
-                    if detected_text:
-
-                        st.subheader("🔢 شماره پلاک:")
-                        st.success(detected_text)
-
-                    else:
-                        st.warning(
-                            "پلاک پیدا شد اما متن آن خوانده نشد."
-                        )
-
-                    st.image(
-                        plate,
-                        caption="تصویر برش‌خورده پلاک"
-                    )
-
-                else:
-                    st.warning(
-                        "پلاک پیدا نشد. یک عکس واضح‌تر امتحان کنید."
-                    )
-
-                st.info(
-                    f"زمان پردازش: {time.time() - start:.2f} ثانیه"
-                )
-
-            except Exception as e:
-                st.error(f"خطا در پردازش: {e}")
+else:
+    st.info("لطفاً ابتدا یک تصویر آپلود کنید.")
